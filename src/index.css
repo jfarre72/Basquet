@@ -5640,3 +5640,49 @@ html.home-locked .app__header {
   font-size: 1.1rem;
   margin-top: 14px;
 }
+
+/* ---------- Diario del partido (botón en Resultados) ---------- */
+.result-card__row {
+  display: flex;
+  align-items: stretch;
+}
+.result-card__row .result-card__btn {
+  flex: 1;
+  min-width: 0;
+}
+.result-card__diario {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 12px 10px 0;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(242, 107, 29, 0.55);
+  background: rgba(242, 107, 29, 0.1);
+  color: #fb923c;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.result-card__diario:hover {
+  background: rgba(242, 107, 29, 0.2);
+}
+.result-card__diario:focus-visible {
+  outline: 2px solid #f26b1d;
+  outline-offset: 2px;
+}
+@media (max-width: 360px) {
+  .result-card__diario {
+    padding: 0 12px;
+  }
+  .result-card__diario-txt {
+    display: none;
+  }
+}
+.diario-cta {
+  margin: 10px 0;
+  width: 100%;
+}

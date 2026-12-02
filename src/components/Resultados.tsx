@@ -7,6 +7,7 @@ import {
   type DbMatchPlayer,
 } from '../lib/queries';
 import { SUPABASE_CONFIGURED } from '../lib/supabase';
+import { DiarioModal } from './diario/DiarioModal';
 
 function formatMatchDate(iso: string): string {
   if (!iso) return '';
@@ -23,6 +24,7 @@ export function Resultados() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [diario, setDiario] = useState<string | null>(null);
 
   useEffect(() => {
     if (!SUPABASE_CONFIGURED) {
@@ -94,6 +96,7 @@ export function Resultados() {
                 key={m.id}
                 className={`result-card${isOpen ? ' result-card--open' : ''}`}
               >
+                <div className="result-card__row">
                 <button
                   type="button"
                   className="result-card__btn"
@@ -122,6 +125,16 @@ export function Resultados() {
                     </span>
                   </div>
                 </button>
+                <button
+                  type="button"
+                  className="result-card__diario"
+                  onClick={() => setDiario(m.id)}
+                  aria-label={`Ver el diario del partido del ${formatMatchDate(m.played_at)}`}
+                >
+                  <span aria-hidden>📰</span>
+                  <span className="result-card__diario-txt">Ver diario</span>
+                </button>
+                </div>
 
                 {isOpen && (
                   <MatchDetail
@@ -134,6 +147,7 @@ export function Resultados() {
           })}
         </div>
       )}
+      {diario && <DiarioModal matchId={diario} onClose={() => setDiario(null)} />}
     </div>
   );
 }
