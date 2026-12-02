@@ -1,18 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { PLAYERS_BY_ID, PLAYERS_SORTED } from '../data/players';
+import { useEffect, useMemo, useState } from 'react';
+import { PLAYERS_SORTED } from '../data/players';
 import {
   fetchIndicadoresData,
   type DbMatch,
   type DbMatchPlayer,
   type DbPlay,
 } from '../lib/queries';
-import { exportElementToPdf } from '../utils/exportElementPdf';
-
-interface ShotPodium {
-  playerId: number;
-  playerName: string;
-  count: number;
-}
 
 interface TeamBattle {
   negro: number;
@@ -32,6 +25,7 @@ interface MatchBreakdown {
   matchId: string;
   date: string;
   dateLabel: string;
+  singlesPts: number;
   doublesPts: number;
   triplesPts: number;
   total: number;
@@ -52,8 +46,6 @@ export function Indicadores() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [player, setPlayer] = useState<number | 'all'>('all');
-  const [exporting, setExporting] = useState(false);
-  const captureRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -82,9 +74,6 @@ export function Indicadores() {
     return PLAYERS_SORTED.filter((p) => ids.has(p.id));
   }, [plays]);
 
-  const dobles = useMemo(() => topShots(plays, 'double'), [plays]);
-  const triples = useMemo(() => topShots(plays, 'triple'), [plays]);
-
   const teamBattle = useMemo(
     () => computeTeamBattle(matches, matchPlayers),
     [matches, matchPlayers],
@@ -101,6 +90,12 @@ export function Indicadores() {
     [quarterSeries],
   );
 
+  const quarterMatches = useMemo(() => {
+    const filtered =
+      player === 'all' ? plays : plays.filter((p) => p.player_id === player);
+    return new Set(filtered.map((p) => p.match_id)).size;
+  }, [plays, player]);
+
   const breakdown = useMemo(
     () => computeMatchBreakdown(matches, plays),
     [matches, plays],
@@ -111,18 +106,8 @@ export function Indicadores() {
     [matches],
   );
 
-  const handleExportPdf = async () => {
-    if (!captureRef.current) return;
-    setExporting(true);
-    try {
-      await exportElementToPdf(captureRef.current, 'indicadores-basquet.pdf');
-    } finally {
-      setExporting(false);
-    }
-  };
-
   return (
-    <div className="informe" ref={captureRef}>
+    <div className="informe">
       <div className="section-head">
         <div>
           <h2 className="section-head__title">Indicadores</h2>
@@ -130,14 +115,6 @@ export function Indicadores() {
             Cómo se distribuyen los puntos y quiénes definen.
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn--ghost btn--sm pdf-button"
-          onClick={() => void handleExportPdf()}
-          disabled={loading || plays.length === 0 || exporting}
-        >
-          {exporting ? 'Generando…' : '📄 PDF'}
-        </button>
       </div>
 
       {error && (
@@ -159,7 +136,10 @@ export function Indicadores() {
           <section className="block">
             <div className="block__head">
               <h3 className="block__title">Puntos por cuarto</h3>
-              <div className="block__hint">{quarterTotal} pts</div>
+              <div className="block__hint">
+                {quarterMatches} {quarterMatches === 1 ? 'partido' : 'partidos'} ·{' '}
+                {quarterTotal} pts
+              </div>
             </div>
             <div className="filters">
               <div
@@ -207,11 +187,6 @@ export function Indicadores() {
             </div>
             <QuarterChart data={quarterSeries} />
           </section>
-
-          <div className="podio-grid">
-            <ShotPodiumBlock title="🎯 Podio de Triples" data={triples} />
-            <ShotPodiumBlock title="🏀 Podio de Dobles" data={dobles} />
-          </div>
         </>
       )}
     </div>
@@ -219,22 +194,6 @@ export function Indicadores() {
 }
 
 /* ---------- Helpers ---------- */
-
-function topShots(plays: DbPlay[], shot: 'double' | 'triple'): ShotPodium[] {
-  const counts = new Map<number, number>();
-  for (const p of plays) {
-    if (p.shot_type !== shot) continue;
-    counts.set(p.player_id, (counts.get(p.player_id) ?? 0) + 1);
-  }
-  return [...counts.entries()]
-    .map(([playerId, count]) => ({
-      playerId,
-      playerName: PLAYERS_BY_ID[playerId]?.name ?? `#${playerId}`,
-      count,
-    }))
-    .sort((a, b) => b.count - a.count || a.playerName.localeCompare(b.playerName))
-    .slice(0, 3);
-}
 
 function groupByQuarter(plays: DbPlay[]): QuarterBin[] {
   const bins: QuarterBin[] = [
@@ -254,10 +213,15 @@ function computeMatchBreakdown(
   matches: DbMatch[],
   plays: DbPlay[],
 ): MatchBreakdown[] {
-  const byMatch = new Map<string, { doubles: number; triples: number }>();
+  const byMatch = new Map<
+    string,
+    { singles: number; doubles: number; triples: number }
+  >();
   for (const p of plays) {
-    const cur = byMatch.get(p.match_id) ?? { doubles: 0, triples: 0 };
-    if (p.shot_type === 'double') cur.doubles += p.points;
+    const cur =
+      byMatch.get(p.match_id) ?? { singles: 0, doubles: 0, triples: 0 };
+    if (p.shot_type === 'single') cur.singles += p.points;
+    else if (p.shot_type === 'double') cur.doubles += p.points;
     else cur.triples += p.points;
     byMatch.set(p.match_id, cur);
   }
@@ -270,9 +234,10 @@ function computeMatchBreakdown(
         matchId: id,
         date,
         dateLabel: date ? formatShortDate(date) : '',
+        singlesPts: v.singles,
         doublesPts: v.doubles,
         triplesPts: v.triples,
-        total: v.doubles + v.triples,
+        total: v.singles + v.doubles + v.triples,
       };
     })
     .filter((b) => b.total > 0 && b.date)
@@ -425,46 +390,6 @@ function TeamBattleBlock({ battle }: { battle: TeamBattle }) {
   );
 }
 
-/* ---------- ShotPodium ---------- */
-
-const MEDAL = ['🥇', '🥈', '🥉'];
-
-function ShotPodiumBlock({
-  title,
-  data,
-}: {
-  title: string;
-  data: ShotPodium[];
-}) {
-  return (
-    <section className="block">
-      <h3 className="block__title">{title}</h3>
-      {data.length === 0 ? (
-        <div className="lb-empty">Sin datos.</div>
-      ) : (
-        <div className="podium-list">
-          {data.map((s, idx) => (
-            <article
-              key={s.playerId}
-              className={`podium-row podium-row--${idx + 1}`}
-            >
-              <div className="podium-row__rank podium-row__rank--simple">
-                <span className="podium-row__medal">{MEDAL[idx]}</span>
-              </div>
-              <div className="podium-row__main">
-                <div className="podium-row__name">{s.playerName}</div>
-              </div>
-              <div className="podium-row__pts">
-                <span className="podium-row__pts-num">{s.count}</span>
-              </div>
-            </article>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
 /* ---------- Quarter chart (bars) ---------- */
 
 function QuarterChart({ data }: { data: QuarterBin[] }) {
@@ -491,12 +416,13 @@ function QuarterChart({ data }: { data: QuarterBin[] }) {
   );
 }
 
-/* ---------- Puntos por fecha (stacked dobles + triples) ---------- */
+/* ---------- Puntos por fecha (stacked libres + dobles + triples) ---------- */
 
 function PuntosPorFechaChart({ data }: { data: MatchBreakdown[] }) {
   const max = Math.max(1, ...data.map((d) => d.total));
   const totalDobles = data.reduce((s, d) => s + d.doublesPts, 0);
   const totalTriples = data.reduce((s, d) => s + d.triplesPts, 0);
+  const totalLibres = data.reduce((s, d) => s + d.singlesPts, 0);
   return (
     <section className="block">
       <div className="block__head">
@@ -508,6 +434,11 @@ function PuntosPorFechaChart({ data }: { data: MatchBreakdown[] }) {
           <span className="legend__item">
             <i className="legend__dot legend__dot--triple" /> Triples ({totalTriples})
           </span>
+          {totalLibres > 0 && (
+            <span className="legend__item">
+              <i className="legend__dot legend__dot--single" /> Libres ({totalLibres})
+            </span>
+          )}
         </div>
       </div>
       <div className="bar-chart">
@@ -515,6 +446,7 @@ function PuntosPorFechaChart({ data }: { data: MatchBreakdown[] }) {
           const heightPct = (d.total / max) * 100;
           const doblePart = d.total > 0 ? (d.doublesPts / d.total) * 100 : 0;
           const triplePart = d.total > 0 ? (d.triplesPts / d.total) * 100 : 0;
+          const singlePart = d.total > 0 ? (d.singlesPts / d.total) * 100 : 0;
           return (
             <div key={d.matchId} className="bar-col">
               <div className="bar-col__total">{d.total}</div>
@@ -535,6 +467,13 @@ function PuntosPorFechaChart({ data }: { data: MatchBreakdown[] }) {
                       className="bar-col__seg bar-col__seg--double"
                       style={{ height: `${doblePart}%` }}
                       title={`Dobles: ${d.doublesPts}`}
+                    />
+                  )}
+                  {d.singlesPts > 0 && (
+                    <div
+                      className="bar-col__seg bar-col__seg--single"
+                      style={{ height: `${singlePart}%` }}
+                      title={`Libres: ${d.singlesPts}`}
                     />
                   )}
                 </div>

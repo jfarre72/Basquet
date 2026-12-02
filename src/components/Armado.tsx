@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { PLAYERS_BY_ID, PLAYERS_SORTED } from '../data/players';
+import { PlayerAvatar } from './PlayerAvatar';
+import { PLAYERS_ACTIVE_SORTED, PLAYERS_BY_ID } from '../data/players';
 import {
   createDraft,
   deleteDraft,
@@ -14,8 +15,16 @@ import {
   type DraftInput,
 } from '../lib/queries';
 import { SUPABASE_CONFIGURED } from '../lib/supabase';
+import { fetchMetaMap, type PlayerMeta } from '../lib/playerMeta';
 import { useGame } from '../state/GameContext';
 import { normalizeText } from '../utils/text';
+import {
+  balanceTeams,
+  computeRatings,
+  ratingOf,
+  summarize,
+  type PlayerRating,
+} from '../utils/teamBalance';
 import { FlyerModal } from './FlyerModal';
 
 type View = 'list' | 'edit';
@@ -27,6 +36,7 @@ export function Armado({ onStartMatch }: { onStartMatch: () => void }) {
   const [historicos, setHistoricos] = useState<DbHistoric[]>([]);
   const [matchPlayers, setMatchPlayers] = useState<DbMatchPlayer[]>([]);
   const [seasonMatches, setSeasonMatches] = useState<DbMatch[]>([]);
+  const [metaMap, setMetaMap] = useState<Record<number, PlayerMeta>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<View>('list');
@@ -40,13 +50,19 @@ export function Armado({ onStartMatch }: { onStartMatch: () => void }) {
       return;
     }
     let cancelled = false;
-    Promise.all([fetchDrafts(), fetchHistoricos(), fetchSeasonData()])
-      .then(([d, h, season]) => {
+    Promise.all([
+      fetchDrafts(),
+      fetchHistoricos(),
+      fetchSeasonData(),
+      fetchMetaMap().catch(() => ({}) as Record<number, PlayerMeta>),
+    ])
+      .then(([d, h, season, meta]) => {
         if (cancelled) return;
         setDrafts(d);
         setHistoricos(h);
         setSeasonMatches(season.matches);
         setMatchPlayers(season.matchPlayers);
+        setMetaMap(meta);
       })
       .catch((e: Error) => {
         if (!cancelled) setError(e.message);
@@ -58,6 +74,12 @@ export function Armado({ onStartMatch }: { onStartMatch: () => void }) {
       cancelled = true;
     };
   }, []);
+
+  /** Rating (OVR + ppp + altura) por jugador, para armar equipos parejos. */
+  const ratingById = useMemo(
+    () => computeRatings(matchPlayers, metaMap),
+    [matchPlayers, metaMap],
+  );
 
   /** Jugadores que estuvieron en alguno de los últimos 10 partidos. */
   const recentPlayerIds = useMemo(() => {
@@ -220,6 +242,8 @@ export function Armado({ onStartMatch }: { onStartMatch: () => void }) {
         <DraftEditor
           initial={editing}
           recentIds={recentPlayerIds}
+          ratingById={ratingById}
+          metaMap={metaMap}
           onCancel={() => {
             setView('list');
             setEditing(null);
@@ -232,7 +256,13 @@ export function Armado({ onStartMatch }: { onStartMatch: () => void }) {
         />
       )}
 
-      {flyer && <FlyerModal draft={flyer} onClose={() => setFlyer(null)} />}
+      {flyer && (
+        <FlyerModal
+          draft={flyer}
+          ratingById={ratingById}
+          onClose={() => setFlyer(null)}
+        />
+      )}
     </div>
   );
 }
@@ -318,6 +348,7 @@ function DraftTeam({
           )
           .map((id) => (
             <span key={id} className="draft-team__chip">
+              <PlayerAvatar id={id} />
               {PLAYERS_BY_ID[id]?.name ?? `#${id}`}
             </span>
           ))}
@@ -331,12 +362,16 @@ function DraftTeam({
 function DraftEditor({
   initial,
   recentIds,
+  ratingById,
+  metaMap,
   onCancel,
   onSaved,
   onSavedAndStart,
 }: {
   initial: DbDraft | null;
   recentIds: Set<number>;
+  ratingById: Map<number, PlayerRating>;
+  metaMap: Record<number, PlayerMeta>;
   onCancel: () => void;
   onSaved: (d: DbDraft, isNew: boolean) => void;
   onSavedAndStart: (d: DbDraft) => void;
@@ -366,7 +401,7 @@ function DraftEditor({
 
   const playersFiltered = useMemo(() => {
     const q = normalizeText(query.trim());
-    return PLAYERS_SORTED.filter((p) =>
+    return PLAYERS_ACTIVE_SORTED.filter((p) =>
       !q ? true : normalizeText(p.name).includes(q),
     );
   }, [query]);
@@ -416,16 +451,24 @@ function DraftEditor({
     setTeamB((arr) => arr.filter((x) => x !== id));
   };
 
-  const shuffle = () => {
-    const arr = [...selected];
-    for (let i = arr.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [arr[i], arr[j]] = [arr[j], arr[i]];
-    }
-    const half = Math.ceil(arr.length / 2);
-    setTeamA(arr.slice(0, half));
-    setTeamB(arr.slice(half));
+  const balance = () => {
+    const { teamA: a, teamB: b } = balanceTeams(
+      [...selected],
+      ratingById,
+      metaMap,
+    );
+    setTeamA(a);
+    setTeamB(b);
   };
+
+  const summaryA = useMemo(
+    () => summarize(teamA, ratingById, metaMap),
+    [teamA, ratingById, metaMap],
+  );
+  const summaryB = useMemo(
+    () => summarize(teamB, ratingById, metaMap),
+    [teamB, ratingById, metaMap],
+  );
 
   const canSave = !saving && teamA.length > 0 && teamB.length > 0;
   const canContinue = selected.size >= 2;
@@ -526,6 +569,7 @@ function DraftEditor({
                       onClick={() => togglePlayer(p.id)}
                       aria-pressed={isSel}
                     >
+                      <PlayerAvatar id={p.id} />
                       <span className="player-chip__name">{p.name}</span>
                       {isSel && <span className="player-chip__check">✓</span>}
                     </button>
@@ -549,6 +593,7 @@ function DraftEditor({
                       onClick={() => togglePlayer(p.id)}
                       aria-pressed={isSel}
                     >
+                      <PlayerAvatar id={p.id} />
                       <span className="player-chip__name">{p.name}</span>
                       {isSel && <span className="player-chip__check">✓</span>}
                     </button>
@@ -565,6 +610,7 @@ function DraftEditor({
               side="A"
               name={teamAName}
               ids={teamA}
+              ratingById={ratingById}
               onName={setTeamAName}
               onMove={(id) => assign(id, 'B')}
               onRemove={unassign}
@@ -573,6 +619,7 @@ function DraftEditor({
               side="B"
               name={teamBName}
               ids={teamB}
+              ratingById={ratingById}
               onName={setTeamBName}
               onMove={(id) => assign(id, 'A')}
               onRemove={unassign}
@@ -582,11 +629,12 @@ function DraftEditor({
           <div className="page-head__actions">
             <button
               type="button"
-              className="btn btn--ghost btn--sm"
-              onClick={shuffle}
+              className="btn btn--blue btn--sm"
+              onClick={balance}
               disabled={selected.size < 2}
+              title="Reparte por OVR, altura y puntos"
             >
-              🎲 Sortear
+              ⚖️ Equilibrar
             </button>
             <button
               type="button"
@@ -600,6 +648,26 @@ function DraftEditor({
               Limpiar equipos
             </button>
           </div>
+
+          {teamA.length > 0 && teamB.length > 0 && (
+            <div className="balance-summary">
+              <div className="balance-summary__col">
+                <span className="balance-summary__team">{teamAName}</span>
+                <span className="balance-summary__metrics">
+                  OVR {summaryA.ovr} · {summaryA.heightAvg.toFixed(0)} cm ·{' '}
+                  {summaryA.ppp.toFixed(1)} pts
+                </span>
+              </div>
+              <div className="balance-summary__vs">vs</div>
+              <div className="balance-summary__col">
+                <span className="balance-summary__team">{teamBName}</span>
+                <span className="balance-summary__metrics">
+                  OVR {summaryB.ovr} · {summaryB.heightAvg.toFixed(0)} cm ·{' '}
+                  {summaryB.ppp.toFixed(1)} pts
+                </span>
+              </div>
+            </div>
+          )}
 
           <section className={`pool-section${pool.length === 0 ? ' is-empty' : ''}`}>
             <div className="pool-section__head">
@@ -623,6 +691,7 @@ function DraftEditor({
                   .map((id) => (
                     <div key={id} className="pool-card">
                       <span className="pool-card__name">
+                        <PlayerAvatar id={id} />
                         {PLAYERS_BY_ID[id]?.name}
                       </span>
                       <div className="pool-card__actions">
@@ -685,6 +754,7 @@ function TeamPanel({
   side,
   name,
   ids,
+  ratingById,
   onName,
   onMove,
   onRemove,
@@ -692,14 +762,18 @@ function TeamPanel({
   side: 'A' | 'B';
   name: string;
   ids: number[];
+  ratingById: Map<number, PlayerRating>;
   onName: (s: string) => void;
   onMove: (id: number) => void;
   onRemove: (id: number) => void;
 }) {
   const otherSide = side === 'A' ? 'B' : 'A';
-  const sorted = [...ids].sort((a, b) =>
-    (PLAYERS_BY_ID[a]?.name ?? '').localeCompare(PLAYERS_BY_ID[b]?.name ?? ''),
-  );
+  // Ordenados de mayor a menor promedio de puntos; a igual ppp, alfabético.
+  const sorted = [...ids].sort((a, b) => {
+    const diff = ratingOf(b, ratingById).ppp - ratingOf(a, ratingById).ppp;
+    if (diff !== 0) return diff;
+    return (PLAYERS_BY_ID[a]?.name ?? '').localeCompare(PLAYERS_BY_ID[b]?.name ?? '');
+  });
   return (
     <div className={`team-card team-card--${side}`}>
       <div className="team-card__head">
@@ -720,7 +794,14 @@ function TeamPanel({
           {sorted.map((id) => (
             <li key={id} className="team-pill">
               <span className="team-pill__name">
+                <PlayerAvatar id={id} />
                 {PLAYERS_BY_ID[id]?.name}
+              </span>
+              <span
+                className="team-pill__ppp"
+                title="Promedio de puntos por partido"
+              >
+                {ratingOf(id, ratingById).ppp.toFixed(1)}
               </span>
               <button
                 type="button"

@@ -1,17 +1,23 @@
 import { useEffect, useState } from 'react';
 import { Armado } from './components/Armado';
-import { BottomNav } from './components/BottomNav';
+import { Caja } from './components/Caja';
+import { Tarjetas } from './components/Tarjetas';
 import { ContadorEntry } from './components/ContadorEntry';
+import { Resultados } from './components/Resultados';
 import { Galeria } from './components/Galeria';
 import { GameScreen } from './components/GameScreen';
 import { Header } from './components/Header';
+import { Home } from './components/Home';
 import { Indicadores } from './components/Indicadores';
 import { Informe } from './components/Informe';
 import { Jugadas } from './components/Jugadas';
+import { Jugadores } from './components/Jugadores';
 import { Leyendas } from './components/Leyendas';
 import { LoginScreen } from './components/LoginScreen';
 import { PlayerSelection } from './components/PlayerSelection';
 import { TeamBuilder } from './components/TeamBuilder';
+import { applyPlayerNames } from './data/players';
+import { fetchAvatars, fetchPlayerNames, setAvatarPaths } from './lib/avatars';
 import { useAuth } from './state/AuthContext';
 import { useGame } from './state/GameContext';
 import type { Section } from './types';
@@ -19,7 +25,28 @@ import type { Section } from './types';
 export default function App() {
   const { status } = useAuth();
   const { state } = useGame();
-  const [section, setSection] = useState<Section>('leyendas');
+  const [section, setSection] = useState<Section>('home');
+  const [namesReady, setNamesReady] = useState(false);
+
+  useEffect(() => {
+    if (status !== 'authed') return;
+    let cancelled = false;
+    Promise.all([fetchPlayerNames(), fetchAvatars()])
+      .then(([rows, avatars]) => {
+        if (cancelled) return;
+        applyPlayerNames(rows);
+        setAvatarPaths(avatars);
+      })
+      .catch(() => {
+        /* si falla, se usa el roster local por defecto */
+      })
+      .finally(() => {
+        if (!cancelled) setNamesReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [status]);
 
   useEffect(() => {
     if (state.stage === 'game' || (state.stage === 'finished' && state.plays.length > 0)) {
@@ -35,13 +62,7 @@ export default function App() {
   }, [state.stage, state.plays.length]);
 
   if (status === 'loading') {
-    return (
-      <div className="app">
-        <main className="app__main">
-          <div className="empty-state">Cargando...</div>
-        </main>
-      </div>
-    );
+    return <div className="app" />;
   }
 
   if (status === 'guest') {
@@ -49,12 +70,17 @@ export default function App() {
   }
 
   return (
-    <div className="app">
-      <Header />
+    <div className="app" data-names-ready={namesReady}>
+      <Header onHome={() => setSection('home')} showHome={section !== 'home'} />
       <main className="app__main">
+        {section === 'home' && <Home onNavigate={setSection} />}
         {section === 'informe' && <Informe />}
         {section === 'indicadores' && <Indicadores />}
         {section === 'leyendas' && <Leyendas />}
+        {section === 'jugadores' && <Jugadores />}
+        {section === 'tarjetas' && <Tarjetas />}
+        {section === 'resultados' && <Resultados />}
+        {section === 'caja' && <Caja />}
         {section === 'armado' && (
           <Armado onStartMatch={() => setSection('contador')} />
         )}
@@ -64,7 +90,6 @@ export default function App() {
         {section === 'galeria' && <Galeria />}
         {section === 'jugadas' && <Jugadas />}
       </main>
-      <BottomNav section={section} onChange={setSection} />
     </div>
   );
 }

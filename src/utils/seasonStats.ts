@@ -14,6 +14,7 @@ export interface PlayerSeasonStat {
   puntaje: number;
   presentismo: number;
   puntos: number;
+  simples: number;
   dobles: number;
   triples: number;
   ptosPorPJ: number | null;
@@ -28,6 +29,8 @@ export interface MonthBucket {
   label: string;
   jugados: number;
   pendientes: number;
+  /** Cantidad de martes que tiene el mes (máximo posible de partidos). */
+  martes: number;
 }
 
 const MONTH_LABELS = [
@@ -55,6 +58,7 @@ export type SortKey =
   | 'tp'
   | 'presentismo'
   | 'puntos'
+  | 'simples'
   | 'dobles'
   | 'triples'
   | 'ptosPorPJ';
@@ -130,6 +134,7 @@ export function computeSeasonStats(
     const puntaje = WIN_PTS * PG + TIE_PTS * PE + LOSS_PTS * PP;
     const presentismo = TP > 0 ? PJ / TP : 0;
     const puntos = mps.reduce((sum, mp) => sum + (mp.points ?? 0), 0);
+    const simples = mps.reduce((sum, mp) => sum + (mp.singles ?? 0), 0);
     const dobles = mps.reduce((sum, mp) => sum + (mp.doubles ?? 0), 0);
     const triples = mps.reduce((sum, mp) => sum + (mp.triples ?? 0), 0);
     const matchesWithPoints = mps.filter((mp) => mp.points != null).length;
@@ -152,6 +157,7 @@ export function computeSeasonStats(
       puntaje,
       presentismo,
       puntos,
+      simples,
       dobles,
       triples,
       ptosPorPJ,
@@ -160,6 +166,45 @@ export function computeSeasonStats(
   }
 
   return out;
+}
+
+export interface PlayerMatchDetail {
+  matchId: string;
+  date: string;
+  outcome: Outcome | null;
+  points: number | null;
+  simples: number;
+  dobles: number;
+  triples: number;
+}
+
+/** Detalle de cada partido que jugó un jugador en el año/torneo, del más
+ *  reciente al más viejo. */
+export function computePlayerMatches(
+  playerId: number,
+  year: number,
+  allMatches: DbMatch[],
+  allMatchPlayers: DbMatchPlayer[],
+  tournament: Tournament = 'completo',
+): PlayerMatchDetail[] {
+  const seasonMatches = allMatches.filter(
+    (m) =>
+      getMatchYear(m) === year &&
+      isMonthInTournament(getMatchMonth(m), tournament),
+  );
+  const dateById = new Map(seasonMatches.map((m) => [m.id, m.played_at]));
+  return allMatchPlayers
+    .filter((mp) => mp.player_id === playerId && dateById.has(mp.match_id))
+    .map((mp) => ({
+      matchId: mp.match_id,
+      date: dateById.get(mp.match_id) ?? '',
+      outcome: mp.outcome,
+      points: mp.points,
+      simples: mp.singles ?? 0,
+      dobles: mp.doubles ?? 0,
+      triples: mp.triples ?? 0,
+    }))
+    .sort((a, b) => b.date.localeCompare(a.date));
 }
 
 export function sortSeasonStats(
@@ -199,6 +244,8 @@ function sortValue(s: PlayerSeasonStat, key: SortKey): number {
       return s.presentismo;
     case 'puntos':
       return s.puntos;
+    case 'simples':
+      return s.simples;
     case 'dobles':
       return s.dobles;
     case 'triples':
@@ -242,10 +289,15 @@ export function computeMonthly(
   for (let month = 0; month < 12; month++) {
     if (!isMonthInTournament(month, tournament)) continue;
     const jugados = jugadosByMonth[month];
-    const pendientes = tuesdaysInMonth(year, month).filter(
-      (t) => t > now,
-    ).length;
-    buckets.push({ month, label: MONTH_LABELS[month], jugados, pendientes });
+    const tuesdays = tuesdaysInMonth(year, month);
+    const pendientes = tuesdays.filter((t) => t > now).length;
+    buckets.push({
+      month,
+      label: MONTH_LABELS[month],
+      jugados,
+      pendientes,
+      martes: tuesdays.length,
+    });
   }
 
   if (tournament !== 'completo') return buckets;
@@ -257,4 +309,52 @@ export function computeMonthly(
   });
   if (first === -1) return [];
   return buckets.slice(first, last + 1);
+}
+
+export interface TrophyCount {
+  anual: number;
+  apertura: number;
+  clausura: number;
+}
+
+/** ¿Terminó ya el torneo (year, t)? Apertura cierra el 1/jul; clausura y
+ *  anual cierran el 1/ene del año siguiente. Solo entonces hay campeón. */
+export function tournamentEnded(
+  year: number,
+  t: Tournament,
+  now: number = Date.now(),
+): boolean {
+  const end =
+    t === 'apertura' ? Date.UTC(year, 6, 1) : Date.UTC(year + 1, 0, 1);
+  return now >= end;
+}
+
+/** Copas por jugador (anual / apertura / clausura), contando solo los
+ *  torneos que ya terminaron. El campeón es el de mayor puntaje. */
+export function computeTrophies(
+  matches: DbMatch[],
+  matchPlayers: DbMatchPlayer[],
+  now: number = Date.now(),
+): Map<number, TrophyCount> {
+  const out = new Map<number, TrophyCount>();
+  const add = (id: number, key: keyof TrophyCount) => {
+    const c = out.get(id) ?? { anual: 0, apertura: 0, clausura: 0 };
+    c[key] += 1;
+    out.set(id, c);
+  };
+  const defs: [Tournament, keyof TrophyCount][] = [
+    ['completo', 'anual'],
+    ['apertura', 'apertura'],
+    ['clausura', 'clausura'],
+  ];
+  for (const year of listAvailableYears(matches)) {
+    for (const [t, key] of defs) {
+      if (!tournamentEnded(year, t, now)) continue;
+      const stats = computeSeasonStats(year, matches, matchPlayers, t);
+      if (stats.length === 0) continue;
+      const champ = sortSeasonStats(stats, 'puntaje', 'desc')[0];
+      if (champ && champ.PJ > 0) add(champ.playerId, key);
+    }
+  }
+  return out;
 }

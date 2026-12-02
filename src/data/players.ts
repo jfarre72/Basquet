@@ -52,13 +52,88 @@ export const PLAYERS: Player[] = [
   { id: 45, name: 'Gero' },
   { id: 46, name: 'Facu M' },
   { id: 47, name: 'Bauti' },
+  { id: 48, name: 'Juanma' },
 ];
 
 export const PLAYERS_BY_ID: Record<number, Player> = Object.fromEntries(
   PLAYERS.map((p) => [p.id, p]),
 );
 
+/**
+ * Jugadores que ya no vienen más. Se marcan como inactivos: no aparecen al
+ * crear un partido nuevo (selección/armado), pero SÍ siguen figurando en las
+ * tablas históricas (jugadas, leyendas, indicadores, informes, etc.).
+ */
+export const INACTIVE_PLAYER_IDS: ReadonlySet<number> = new Set([
+  30, // Claudio
+  38, // Emilio
+  18, // Facundo
+  22, // Fran L
+  15, // Fran S
+  31, // Ivan
+  44, // Jorge
+  34, // Juli C
+  17, // Marcos
+  36, // Mariano
+  32, // Negro
+  33, // Nahuel
+  20, // Walter
+  21, // Valentin
+]);
+
+export function isInactivePlayer(id: number): boolean {
+  return INACTIVE_PLAYER_IDS.has(id);
+}
+
 /** Mismo roster pero ordenado alfabéticamente por nombre. */
 export const PLAYERS_SORTED: Player[] = [...PLAYERS].sort((a, b) =>
   a.name.localeCompare(b.name),
 );
+
+/**
+ * Roster activo (sin los jugadores inactivos), ordenado alfabéticamente.
+ * Es el que se usa para armar partidos nuevos.
+ */
+export const PLAYERS_ACTIVE_SORTED: Player[] = PLAYERS_SORTED.filter(
+  (p) => !INACTIVE_PLAYER_IDS.has(p.id),
+);
+
+/**
+ * Aplica los nombres guardados en la base sobre el roster local. Como
+ * PLAYERS, PLAYERS_BY_ID y PLAYERS_SORTED comparten las mismas referencias de
+ * objeto, mutar `name` impacta en todas las tablas que usan el roster.
+ * Se reordena PLAYERS_SORTED para mantener el orden alfabético.
+ */
+export function applyPlayerNames(rows: { id: number; name: string }[]): void {
+  for (const r of rows) {
+    if (!r.name || !r.name.trim()) continue;
+    const name = r.name.trim();
+    const p = PLAYERS_BY_ID[r.id];
+    if (p) {
+      // Jugador ya conocido: solo actualizar el nombre.
+      p.name = name;
+    } else {
+      // Jugador nuevo dado de alta en la base desde otro dispositivo/sesión:
+      // sumarlo al roster local para que aparezca en toda la app.
+      addPlayerToRoster({ id: r.id, name });
+    }
+  }
+  PLAYERS_SORTED.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Agrega un jugador al roster local en runtime (recién dado de alta). Muta los
+ * arrays exportados en su lugar para que las vistas que ya los referencian vean
+ * al nuevo jugador tras un re-render. Es idempotente por id.
+ */
+export function addPlayerToRoster(player: Player): void {
+  if (PLAYERS_BY_ID[player.id]) return;
+  PLAYERS.push(player);
+  PLAYERS_BY_ID[player.id] = player;
+  PLAYERS_SORTED.push(player);
+  PLAYERS_SORTED.sort((a, b) => a.name.localeCompare(b.name));
+  if (!INACTIVE_PLAYER_IDS.has(player.id)) {
+    PLAYERS_ACTIVE_SORTED.push(player);
+    PLAYERS_ACTIVE_SORTED.sort((a, b) => a.name.localeCompare(b.name));
+  }
+}

@@ -16,13 +16,13 @@ compartir.
 3. **Reloj automático**: al tocar "Empezar partido" arranca el reloj
    interno y cada jugada se sella con el minuto transcurrido (sin input
    manual).
-4. **Marcador en vivo** estilo scoreboard, con botones grandes **+2** y
-   **+3**. Al tocarlos se abre un selector de jugador que registra la
+4. **Marcador en vivo** estilo scoreboard, con botones grandes **+1** (libre),
+   **+2** y **+3**. Al tocarlos se abre un selector de jugador que registra la
    jugada al instante (sin botón "Guardar").
 5. **Listado de jugadas** con edición y borrado: cualquier cambio
    recalcula marcador y estadísticas en el momento.
-6. **Estadísticas por jugador**, agrupadas por equipo: dobles, triples y
-   total.
+6. **Estadísticas por jugador**, agrupadas por equipo: libres, dobles,
+   triples y total.
 7. **Finalizar partido**: congela el reloj y muestra el podio de
    goleadores.
 8. **Reset** que limpia jugadas/marcador/estado finalizado, pero mantiene
@@ -35,6 +35,40 @@ compartir.
 
 Todo el estado vive **en memoria del navegador** — no hay backend, ni
 base de datos, ni almacenamiento persistente.
+
+> **Libres (1 punto):** para poder guardar partidos con tiros de 1 punto
+> hay que correr una vez `supabase/singles.sql` en el SQL Editor de
+> Supabase (agrega la columna `match_players.singles` y habilita
+> `shot_type = 'single'` / `points = 1` en `plays`).
+
+## 📰 Diario del partido (EBDLM)
+
+Cada vez que se finaliza y se guarda un partido, la app arma la tapa de
+**El Básquet de los Martes**: marcador, crónica, gráfico de puntos
+acumulados, podio, datos de color y planillas por equipo.
+
+- **Números y gráfico**: se calculan siempre desde `plays` (sin costo).
+- **Crónica**: la redacta Claude desde la función `api/diario.ts` (Vercel)
+  y se guarda en `match_reports`. Si la API no está disponible se usa una
+  crónica automática de respaldo, que se puede volver a redactar después.
+- **Declaraciones**: desde el diario se pueden cargar frases de los
+  jugadores y volver a redactar; la primera sale destacada en la tapa.
+- **PDF**: botón "Descargar PDF" (una sola hoja larga, como una tapa).
+- En **Resultados**, cada partido tiene el botón **📰 Ver diario**. Los
+  partidos viejos también lo tienen: la crónica se genera la primera vez
+  que alguien la abre.
+
+Configuración (una sola vez):
+
+1. Correr `supabase/match-reports.sql` en el SQL Editor de Supabase.
+2. En Vercel → Settings → Environment Variables, agregar
+   `ANTHROPIC_API_KEY` (sin prefijo `VITE_`, queda solo en el servidor).
+   La función valida la sesión de Supabase con `VITE_SUPABASE_URL` y
+   `VITE_SUPABASE_ANON_KEY`, que ya están configuradas.
+
+> En `npm run dev` no corre la función de Vercel: el diario sale con la
+> crónica de respaldo. Para probar la redacción con IA en local usá
+> `vercel dev`.
 
 ## 🧱 Stack
 
