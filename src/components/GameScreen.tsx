@@ -10,6 +10,8 @@ import { exportGameToExcel } from '../utils/exportExcel';
 import { getWinner } from '../utils/stats';
 import { saveGameToSupabase } from '../lib/saveGame';
 import { SUPABASE_CONFIGURED } from '../lib/supabase';
+import { ensureDiario } from '../lib/diario';
+import { DiarioModal } from './diario/DiarioModal';
 import type { GameState, ShotType, TeamId } from '../types';
 
 type Tab = 'plays' | 'stats';
@@ -21,6 +23,7 @@ export function GameScreen() {
   );
   const [tab, setTab] = useState<Tab>('plays');
   const [rosterOpen, setRosterOpen] = useState(false);
+  const [diarioOpen, setDiarioOpen] = useState(false);
   const finished = state.stage === 'finished';
   const { winner, scoreA, scoreB } = getWinner(state);
 
@@ -30,6 +33,10 @@ export function GameScreen() {
       try {
         const matchId = await saveGameToSupabase(snapshot);
         dispatch({ type: 'SAVE_SUCCESS', matchId });
+        // La Redacción arranca a escribir el diario en segundo plano.
+        void ensureDiario(matchId).catch((e) =>
+          console.warn('No se pudo generar el diario:', e),
+        );
       } catch (e) {
         dispatch({ type: 'SAVE_ERROR', message: (e as Error).message });
       }
@@ -82,6 +89,21 @@ export function GameScreen() {
             error={state.saveError}
             onRetry={() => void saveGame(state)}
           />
+          {state.saveStatus === 'saved' && state.savedMatchId && (
+            <button
+              type="button"
+              className="btn btn--primary diario-cta"
+              onClick={() => setDiarioOpen(true)}
+            >
+              📰 Ver el diario del partido
+            </button>
+          )}
+          {diarioOpen && state.savedMatchId && (
+            <DiarioModal
+              matchId={state.savedMatchId}
+              onClose={() => setDiarioOpen(false)}
+            />
+          )}
           <Podium />
         </section>
       )}

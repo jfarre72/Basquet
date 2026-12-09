@@ -5640,3 +5640,110 @@ html.home-locked .app__header {
   font-size: 1.1rem;
   margin-top: 14px;
 }
+
+/* ---------- Diario del partido (botón en Resultados) ---------- */
+.result-card__row {
+  display: flex;
+  align-items: stretch;
+}
+.result-card__row .result-card__btn {
+  flex: 1;
+  min-width: 0;
+}
+.result-card__diario {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 12px 10px 0;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(242, 107, 29, 0.55);
+  background: rgba(242, 107, 29, 0.1);
+  color: #fb923c;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.result-card__diario:hover {
+  background: rgba(242, 107, 29, 0.2);
+}
+.result-card__diario:focus-visible {
+  outline: 2px solid #f26b1d;
+  outline-offset: 2px;
+}
+@media (max-width: 360px) {
+  .result-card__diario {
+    padding: 0 12px;
+  }
+  .result-card__diario-txt {
+    display: none;
+  }
+}
+.diario-cta {
+  margin: 10px 0;
+  width: 100%;
+}
+
+/* ---------- Editar puntos (Resultados) ---------- */
+.result-edit__bar {
+  display: flex;
+  justify-content: flex-end;
+}
+.result-edit__auth {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.result-edit__label {
+  font-size: 0.78rem;
+  color: var(--text-subtle);
+}
+.result-edit__auth-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.result-edit__pass {
+  flex: 1 1 140px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+}
+.result-edit__err {
+  color: var(--danger);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+.result-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.result-edit__score {
+  font-weight: 700;
+}
+.result-edit__score b {
+  color: var(--accent-strong);
+  font-size: 1.15rem;
+  font-variant-numeric: tabular-nums;
+}
+.result-edit__num {
+  width: 44px;
+  min-height: 30px;
+  padding: 2px 4px;
+  text-align: right;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
