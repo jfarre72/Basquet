@@ -5747,3 +5747,69 @@ html.home-locked .app__header {
   font: inherit;
   font-variant-numeric: tabular-nums;
 }
+.result-edit__note {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-subtle);
+}
+.result-edit__plays {
+  max-height: 60vh;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0 6px;
+}
+.result-edit__ptable th {
+  position: sticky;
+  top: 0;
+  background: var(--surface, #111827);
+  z-index: 1;
+}
+.result-edit__ptable td,
+.result-edit__ptable th {
+  text-align: left;
+}
+.result-edit__who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+}
+.result-edit__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+  border: 1.5px solid var(--text);
+}
+.result-edit__dot--A {
+  background: #000;
+}
+.result-edit__dot--B {
+  background: #fff;
+}
+.result-edit__sel {
+  min-height: 30px;
+  max-width: 100%;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+}
+.result-edit__run {
+  font-weight: 700;
+  color: var(--text-subtle);
+}
+.result-edit__del {
+  border: 0;
+  background: none;
+  color: var(--danger);
+  font-size: 1rem;
+  cursor: pointer;
+  padding: 4px 8px;
+}
+.result-edit__changed td {
+  background: rgba(242, 107, 29, 0.12);
+}

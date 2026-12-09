@@ -4,6 +4,10 @@ import { PLAYERS_BY_ID } from '../data/players';
 import {
   fetchResultados,
   updateMatchPoints,
+  fetchMatchPlays,
+  saveMatchPlays,
+  type DbPlayRow,
+  type PlayEdit,
   type DbHistoric,
   type DbMatchPlayer,
 } from '../lib/queries';
@@ -206,7 +210,7 @@ function MatchDetail({
   if (mode === 'edit') {
     return (
       <div className="result-detail">
-        <EditPoints
+        <EditMatch
           match={match}
           players={players}
           onCancel={() => setMode('view')}
@@ -230,7 +234,7 @@ function MatchDetail({
             className="btn btn--ghost btn--sm"
             onClick={() => setMode('auth')}
           >
-            ✏️ Editar puntos
+            ✏️ Editar partido
           </button>
         </div>
       )}
@@ -342,7 +346,7 @@ function PasswordGate({ onOk, onCancel }: { onOk: () => void; onCancel: () => vo
       }}
     >
       <label className="result-edit__label" htmlFor="edit-pass">
-        Contraseña para editar los puntos
+        Contraseña para editar el partido
       </label>
       <div className="result-edit__auth-row">
         <input
@@ -430,6 +434,10 @@ function EditPoints({
   return (
     <section className="result-edit">
       <h4 className="result-podium__title">✏️ Editar puntos</h4>
+      <p className="result-edit__note">
+        Este partido no tiene registro de jugadas: se corrigen los totales de
+        cada jugador.
+      </p>
       <div className="result-edit__score">
         {match.team_a_name} <b>{total('A')}</b> vs <b>{total('B')}</b> {match.team_b_name}
       </div>
@@ -486,6 +494,282 @@ function EditPoints({
           </div>
         ))}
       </div>
+      {err && <div className="result-edit__err">No se pudo guardar: {err}</div>}
+      <div className="actions-row">
+        <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel} disabled={saving}>
+          Cancelar
+        </button>
+        <button type="button" className="btn btn--primary btn--sm" onClick={save} disabled={saving}>
+          {saving ? 'Guardando…' : 'Guardar'}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+type SavedFn = (
+  score: Pick<DbHistoric, 'score_a' | 'score_b' | 'winner'>,
+  players: DbMatchPlayer[],
+) => void;
+
+/** Si el partido tiene registro de jugadas se corrige el registro (y de ahí
+ *  salen los totales); si no, se corrigen los totales directamente. */
+function EditMatch({
+  match,
+  players,
+  onCancel,
+  onSaved,
+}: {
+  match: DbHistoric;
+  players: DbMatchPlayer[];
+  onCancel: () => void;
+  onSaved: SavedFn;
+}) {
+  const [plays, setPlays] = useState<DbPlayRow[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchMatchPlays(match.id)
+      .then((d) => !cancelled && setPlays(d))
+      .catch((e: Error) => !cancelled && setErr(e.message));
+    return () => {
+      cancelled = true;
+    };
+  }, [match.id]);
+
+  if (err) return <div className="result-edit__err">No se pudieron traer las jugadas: {err}</div>;
+  if (!plays) return <div className="lb-loading">Cargando jugadas…</div>;
+  if (plays.length === 0)
+    return <EditPoints match={match} players={players} onCancel={onCancel} onSaved={onSaved} />;
+  return (
+    <EditPlays
+      match={match}
+      players={players}
+      original={plays}
+      onCancel={onCancel}
+      onSaved={onSaved}
+    />
+  );
+}
+
+const SHOT_POINTS = { single: 1, double: 2, triple: 3 } as const;
+const SHOT_LABEL = { single: 'Libre (1)', double: 'Doble (2)', triple: 'Triple (3)' } as const;
+
+type Row = PlayEdit & { key: string };
+
+function EditPlays({
+  match,
+  players,
+  original,
+  onCancel,
+  onSaved,
+}: {
+  match: DbHistoric;
+  players: DbMatchPlayer[];
+  original: DbPlayRow[];
+  onCancel: () => void;
+  onSaved: SavedFn;
+}) {
+  const roster = useMemo(
+    () =>
+      players
+        .filter((p): p is DbMatchPlayer & { team: 'A' | 'B' } => p.team === 'A' || p.team === 'B')
+        .map((p) => ({ player_id: p.player_id, team: p.team }))
+        .sort((a, b) => playerName(a.player_id).localeCompare(playerName(b.player_id))),
+    [players],
+  );
+  const teamOf = useMemo(
+    () => new Map(roster.map((r) => [r.player_id, r.team] as const)),
+    [roster],
+  );
+  // Inicio del reloj: mismo criterio que el diario (ts - minuto).
+  const start = useMemo(
+    () => Math.min(...original.map((p) => Date.parse(p.ts) - p.minute * 60000)),
+    [original],
+  );
+
+  const [rows, setRows] = useState<Row[]>(() =>
+    original.map((p) => ({
+      key: p.id,
+      id: p.id,
+      ts: p.ts,
+      minute: p.minute,
+      team: p.team,
+      player_id: p.player_id,
+      shot_type: p.shot_type,
+      points: p.points,
+    })),
+  );
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const ordered = useMemo(
+    () => [...rows].sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts)),
+    [rows],
+  );
+  // Marcador parcial después de cada jugada.
+  const running = useMemo(() => {
+    let a = 0;
+    let b = 0;
+    return ordered.map((r) => {
+      if (r.team === 'A') a += r.points;
+      else b += r.points;
+      return { a, b };
+    });
+  }, [ordered]);
+  const final = running.at(-1) ?? { a: 0, b: 0 };
+
+  const patch = (key: string, f: (r: Row) => Row) =>
+    setRows((cur) => cur.map((r) => (r.key === key ? f(r) : r)));
+
+  const setPlayer = (key: string, id: number) =>
+    patch(key, (r) => ({ ...r, player_id: id, team: teamOf.get(id) ?? r.team }));
+  const setShot = (key: string, t: Row['shot_type']) =>
+    patch(key, (r) => ({ ...r, shot_type: t, points: SHOT_POINTS[t] }));
+  const setMinute = (key: string, v: string) =>
+    patch(key, (r) => {
+      const m = Math.max(0, Math.floor(Number(v) || 0));
+      const ts = new Date(Date.parse(r.ts) + (m - r.minute) * 60000).toISOString();
+      return { ...r, minute: m, ts };
+    });
+  const remove = (key: string) => setRows((cur) => cur.filter((r) => r.key !== key));
+  const add = () => {
+    const last = ordered.at(-1);
+    const minute = last?.minute ?? 0;
+    const ts = new Date(
+      Math.max(start + minute * 60000 + 30000, last ? Date.parse(last.ts) + 1000 : 0),
+    ).toISOString();
+    const first = roster[0];
+    if (!first) return;
+    setRows((cur) => [
+      ...cur,
+      {
+        key: `new-${Date.now()}-${cur.length}`,
+        ts,
+        minute,
+        team: first.team,
+        player_id: first.player_id,
+        shot_type: 'double',
+        points: 2,
+      },
+    ]);
+  };
+
+  const save = async () => {
+    setSaving(true);
+    setErr(null);
+    try {
+      const edited: PlayEdit[] = rows.map(({ key: _key, ...r }) => r);
+      const res = await saveMatchPlays(match.id, original, edited, roster);
+      onSaved(res.match, res.players);
+    } catch (e) {
+      setErr((e as Error).message ?? 'No se pudo guardar.');
+      setSaving(false);
+    }
+  };
+
+  const teamName = (t: 'A' | 'B') => (t === 'A' ? match.team_a_name : match.team_b_name);
+
+  return (
+    <section className="result-edit">
+      <h4 className="result-podium__title">✏️ Editar registro de jugadas</h4>
+      <p className="result-edit__note">
+        Cambiá quién anotó, el tipo de tiro o el minuto; borrá o agregá
+        jugadas. Al guardar se recalculan los totales, el marcador y el diario.
+      </p>
+      <div className="result-edit__score">
+        {match.team_a_name} <b>{final.a}</b> vs <b>{final.b}</b> {match.team_b_name}
+      </div>
+      <div className="result-edit__plays">
+        <table className="result-team__table result-edit__ptable">
+          <thead>
+            <tr>
+              <th>Min</th>
+              <th>Jugador</th>
+              <th>Tiro</th>
+              <th>Parcial</th>
+              <th aria-label="Borrar" />
+            </tr>
+          </thead>
+          <tbody>
+            {ordered.map((r, i) => {
+              const changed = !r.id || original.find((o) => o.id === r.id)?.player_id !== r.player_id ||
+                original.find((o) => o.id === r.id)?.shot_type !== r.shot_type ||
+                original.find((o) => o.id === r.id)?.minute !== r.minute;
+              return (
+                <tr key={r.key} className={changed ? 'result-edit__changed' : undefined}>
+                  <td>
+                    <input
+                      className="result-edit__num"
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      value={r.minute}
+                      aria-label="Minuto"
+                      onChange={(e) => setMinute(r.key, e.target.value)}
+                    />
+                  </td>
+                  <td className="result-edit__who">
+                    <span className={`result-edit__dot result-edit__dot--${r.team}`} aria-hidden />
+                    <select
+                      className="result-edit__sel"
+                      value={r.player_id}
+                      aria-label="Jugador"
+                      onChange={(e) => setPlayer(r.key, Number(e.target.value))}
+                    >
+                      {(['A', 'B'] as const).map((t) => (
+                        <optgroup key={t} label={teamName(t)}>
+                          {roster
+                            .filter((x) => x.team === t)
+                            .map((x) => (
+                              <option key={x.player_id} value={x.player_id}>
+                                {playerName(x.player_id)}
+                              </option>
+                            ))}
+                        </optgroup>
+                      ))}
+                      {!teamOf.has(r.player_id) && (
+                        <option value={r.player_id}>{playerName(r.player_id)}</option>
+                      )}
+                    </select>
+                  </td>
+                  <td>
+                    <select
+                      className="result-edit__sel"
+                      value={r.shot_type}
+                      aria-label="Tiro"
+                      onChange={(e) => setShot(r.key, e.target.value as Row['shot_type'])}
+                    >
+                      {(['single', 'double', 'triple'] as const).map((t) => (
+                        <option key={t} value={t}>
+                          {SHOT_LABEL[t]}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="result-edit__run">
+                    {running[i].a}-{running[i].b}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="result-edit__del"
+                      aria-label="Borrar jugada"
+                      onClick={() => remove(r.key)}
+                    >
+                      ✕
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <button type="button" className="btn btn--ghost btn--sm" onClick={add}>
+        + Agregar jugada
+      </button>
       {err && <div className="result-edit__err">No se pudo guardar: {err}</div>}
       <div className="actions-row">
         <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel} disabled={saving}>
