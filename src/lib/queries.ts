@@ -328,3 +328,78 @@ export async function fetchIndicadoresData(): Promise<{
     plays: playsRes,
   };
 }
+
+export interface MatchPointsEdit {
+  player_id: number;
+  team: 'A' | 'B';
+  singles: number;
+  doubles: number;
+  triples: number;
+}
+
+/** Corrige a mano los puntos de un partido ya jugado: actualiza libres,
+ *  dobles y triples de cada jugador, recalcula sus puntos y su resultado
+ *  (Gana/Pierde/Empate), y el marcador y ganador del partido. */
+export async function updateMatchPoints(
+  matchId: string,
+  edits: MatchPointsEdit[],
+): Promise<{ match: Pick<DbHistoric, 'score_a' | 'score_b' | 'winner'>; players: DbMatchPlayer[] }> {
+  if (!supabase) throw new Error('La app no está conectada a Supabase.');
+  const db = supabase;
+
+  const pts = (e: MatchPointsEdit) => e.singles + e.doubles * 2 + e.triples * 3;
+  const score_a = edits.filter((e) => e.team === 'A').reduce((n, e) => n + pts(e), 0);
+  const score_b = edits.filter((e) => e.team === 'B').reduce((n, e) => n + pts(e), 0);
+  const winner: 'A' | 'B' | 'tie' =
+    score_a > score_b ? 'A' : score_b > score_a ? 'B' : 'tie';
+  const outcomeOf = (team: 'A' | 'B') =>
+    winner === 'tie' ? 'Empate' : winner === team ? 'Gana' : 'Pierde';
+
+  const players: DbMatchPlayer[] = edits.map((e) => ({
+    match_id: matchId,
+    player_id: e.player_id,
+    team: e.team,
+    outcome: outcomeOf(e.team),
+    points: pts(e),
+    singles: e.singles,
+    doubles: e.doubles,
+    triples: e.triples,
+  }));
+
+  const updateRows = async (withSingles: boolean) => {
+    const results = await Promise.all(
+      players.map((p) =>
+        db
+          .from('match_players')
+          .update({
+            outcome: p.outcome,
+            points: p.points,
+            doubles: p.doubles,
+            triples: p.triples,
+            ...(withSingles ? { singles: p.singles } : {}),
+          })
+          .eq('match_id', matchId)
+          .eq('player_id', p.player_id),
+      ),
+    );
+    const failed = results.find((r) => r.error);
+    if (failed?.error) throw failed.error;
+  };
+
+  try {
+    await updateRows(true);
+  } catch (err) {
+    // Base sin la columna `singles` (falta correr supabase/singles.sql).
+    const code = (err as { code?: string } | null)?.code;
+    if (code !== '42703' && code !== 'PGRST204') throw err;
+    await updateRows(false);
+  }
+
+  const { error } = await db
+    .from('matches')
+    .update({ score_a, score_b, winner })
+    .eq('id', matchId);
+  if (error) throw error;
+
+  return { match: { score_a, score_b, winner }, players };
+}
