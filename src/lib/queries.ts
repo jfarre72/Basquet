@@ -403,3 +403,108 @@ export async function updateMatchPoints(
 
   return { match: { score_a, score_b, winner }, players };
 }
+
+export interface DbPlayRow extends DbPlay {
+  id: string;
+}
+
+/** Jugadas de un partido, con id, en orden cronológico. */
+export async function fetchMatchPlays(matchId: string): Promise<DbPlayRow[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('plays')
+    .select('id, match_id, ts, minute, team, player_id, shot_type, points')
+    .eq('match_id', matchId)
+    .order('ts', { ascending: true });
+  if (error) throw error;
+  return (data ?? []) as DbPlayRow[];
+}
+
+/** Jugada editada: sin id si es nueva. */
+export type PlayEdit = Omit<DbPlayRow, 'id' | 'match_id'> & { id?: string };
+
+/** Guarda las correcciones al registro de jugadas de un partido (cambios,
+ *  bajas y altas) y después recalcula, a partir de las jugadas, los totales
+ *  de cada jugador y el marcador. Borra la crónica guardada del diario para
+ *  que se vuelva a escribir con los datos corregidos. */
+export async function saveMatchPlays(
+  matchId: string,
+  original: DbPlayRow[],
+  edited: PlayEdit[],
+  roster: { player_id: number; team: 'A' | 'B' }[],
+): ReturnType<typeof updateMatchPoints> {
+  if (!supabase) throw new Error('La app no está conectada a Supabase.');
+  const db = supabase;
+
+  const keptIds = new Set(edited.map((p) => p.id).filter(Boolean));
+  const removed = original.filter((p) => !keptIds.has(p.id)).map((p) => p.id);
+  const byId = new Map(original.map((p) => [p.id, p]));
+  const changed = edited.filter((p) => {
+    if (!p.id) return false;
+    const o = byId.get(p.id);
+    return (
+      !!o &&
+      (o.player_id !== p.player_id ||
+        o.team !== p.team ||
+        o.shot_type !== p.shot_type ||
+        o.minute !== p.minute ||
+        o.ts !== p.ts)
+    );
+  });
+  const added = edited.filter((p) => !p.id);
+
+  if (removed.length > 0) {
+    const { error } = await db.from('plays').delete().in('id', removed);
+    if (error) throw error;
+  }
+  const results = await Promise.all(
+    changed.map((p) =>
+      db
+        .from('plays')
+        .update({
+          ts: p.ts,
+          minute: p.minute,
+          team: p.team,
+          player_id: p.player_id,
+          shot_type: p.shot_type,
+          points: p.points,
+        })
+        .eq('id', p.id!),
+    ),
+  );
+  const failed = results.find((r) => r.error);
+  if (failed?.error) throw failed.error;
+  if (added.length > 0) {
+    const { error } = await db.from('plays').insert(
+      added.map((p) => ({
+        match_id: matchId,
+        ts: p.ts,
+        minute: p.minute,
+        team: p.team,
+        player_id: p.player_id,
+        shot_type: p.shot_type,
+        points: p.points,
+      })),
+    );
+    if (error) throw error;
+  }
+
+  // La crónica guardada quedó vieja: se borra para que se reescriba.
+  const rep = await db.from('match_reports').delete().eq('match_id', matchId);
+  if (rep.error && rep.error.code !== '42P01' && rep.error.code !== 'PGRST205') {
+    throw rep.error;
+  }
+
+  const totals = roster.map((r) => {
+    const mine = edited.filter((p) => p.player_id === r.player_id);
+    const n = (t: DbPlay['shot_type']) => mine.filter((p) => p.shot_type === t).length;
+    return {
+      player_id: r.player_id,
+      team: r.team,
+      singles: n('single'),
+      doubles: n('double'),
+      triples: n('triple'),
+    };
+  });
+  return updateMatchPoints(matchId, totals);
+}
