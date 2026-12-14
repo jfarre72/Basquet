@@ -5813,3 +5813,10 @@ html.home-locked .app__header {
 .result-edit__changed td {
   background: rgba(242, 107, 29, 0.12);
 }
+
+/* Mensaje tras "Descargar todas" en Tarjetas */
+.tarjetas-dl-msg {
+  margin-top: 8px;
+  font-size: 0.85rem;
+  color: var(--text-muted, #9aa4b8);
+}
