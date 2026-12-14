@@ -11,6 +11,7 @@ import {
 } from '../lib/playerMeta';
 import { SUPABASE_CONFIGURED } from '../lib/supabase';
 import { normalizeText } from '../utils/text';
+import { downloadAllTarjetas } from '../utils/exportTarjetas';
 
 interface CareerStat {
   PJ: number;
@@ -351,6 +352,50 @@ export function Tarjetas() {
     [cards, avatars, metas, trophies, career],
   );
 
+  // ----- Descargar todas (sin el filtro de búsqueda) -----
+  const [dl, setDl] = useState<{ done: number; total: number } | null>(null);
+  const [dlMsg, setDlMsg] = useState<string | null>(null);
+
+  const onDownloadAll = async () => {
+    const all = PLAYERS_SORTED.filter((p) => avatars[p.id]).map((p) =>
+      toCard(
+        p.id,
+        PLAYERS_BY_ID[p.id]?.name ?? p.name,
+        avatars[p.id],
+        metas[p.id] ?? defaultMeta(p.id),
+        trophies.get(p.id) ?? NO_CUPS,
+        career.get(p.id),
+      ),
+    );
+    if (all.length === 0) return;
+    setDlMsg(null);
+    setDl({ done: 0, total: all.length });
+    try {
+      const res = await downloadAllTarjetas(
+        all.map((c) => ({
+          name: c.name,
+          photoUrl: getAvatarUrl(c.path),
+          ovr: c.ovr,
+          position: c.meta.position,
+          heightCm: c.meta.heightCm,
+          hand: handLabel(c.meta.hand),
+          stats: c.stats.map((s) => s.value),
+          cups: [c.cups.anual, c.cups.apertura, c.cups.clausura],
+        })),
+        (done, total) => setDl({ done, total }),
+      );
+      setDlMsg(
+        res.sinFoto.length
+          ? `Listo: ${res.total} tarjetas. Sin foto: ${res.sinFoto.join(', ')}.`
+          : `Listo: ${res.total} tarjetas descargadas.`,
+      );
+    } catch (e) {
+      setDlMsg(`No se pudo descargar: ${(e as Error).message}`);
+    } finally {
+      setDl(null);
+    }
+  };
+
   // ----- Carrusel -----
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
@@ -406,7 +451,21 @@ export function Tarjetas() {
             Tocá una tarjeta para verla en grande.
           </p>
         </div>
+        {!loading && totalConFoto > 0 && (
+          <button
+            type="button"
+            className="btn btn--primary btn--sm"
+            onClick={onDownloadAll}
+            disabled={dl !== null}
+            title="Un PNG por tarjeta, 5 × 8 cm a 600 ppp, en un .zip"
+          >
+            {dl
+              ? `Generando ${dl.done}/${dl.total}…`
+              : '⬇ Descargar todas'}
+          </button>
+        )}
       </div>
+      {dlMsg && <div className="tarjetas-dl-msg">{dlMsg}</div>}
 
       {!SUPABASE_CONFIGURED && (
         <div className="warning-banner">
