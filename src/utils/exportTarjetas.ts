@@ -9,8 +9,8 @@
  * La tarjeta se redibuja en un <canvas> a tamaño final (no es una captura de
  * pantalla): el texto queda nítido y las posiciones replican las del CSS de
  * .legcard en index.css. El marco es 3:4 y el formato pedido es 5:8, así que
- * la tarjeta ocupa todo el ancho y se completa arriba y abajo con negro (el
- * mismo color del borde del marco), sin deformarla.
+ * el marco se estira a lo alto para llenar los 5 × 8 cm; los textos y la foto
+ * se dibujan aparte, sin deformarse.
  */
 
 export interface TarjetaExport {
@@ -30,7 +30,6 @@ const OUT_W = Math.round((5 / CM_PER_IN) * DPI); // 1181
 const OUT_H = Math.round((8 / CM_PER_IN) * DPI); // 1890
 
 const FRAME_SRC = '/legends-frame.png';
-const FRAME_RATIO = 1200 / 896;
 const FONT = '"DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
 
 // Mismos valores que .legcard (index.css) y NUM_X / CUP_X (Tarjetas.tsx).
@@ -132,10 +131,9 @@ function renderCard(
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, OUT_W, OUT_H);
 
+  // Marco estirado a lo alto: ocupa los 5 × 8 cm completos.
   const W = OUT_W;
-  const H = Math.round(W * FRAME_RATIO);
-  const oy = Math.round((OUT_H - H) / 2);
-  ctx.translate(0, oy);
+  const H = OUT_H;
 
   const cq = W / 100;
   const px = (p: number) => (p / 100) * W;
