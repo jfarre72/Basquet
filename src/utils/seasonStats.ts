@@ -317,16 +317,21 @@ export interface TrophyCount {
   clausura: number;
 }
 
-/** ¿Terminó ya el torneo (year, t)? Apertura cierra el 1/jul; clausura y
- *  anual cierran el 1/ene del año siguiente. Solo entonces hay campeón. */
+/** Desde el inicio (00:00 UTC) de un martes hasta que ese día termina en
+ *  Argentina (UTC-3): 24 h + 3 h. */
+const TUESDAY_END_OFFSET_MS = 27 * 60 * 60 * 1000;
+
+/** ¿Terminó ya el torneo (year, t)? Cierra al terminar su último martes:
+ *  el de junio para el apertura, el de diciembre para clausura y anual.
+ *  Solo entonces hay campeón. */
 export function tournamentEnded(
   year: number,
   t: Tournament,
   now: number = Date.now(),
 ): boolean {
-  const end =
-    t === 'apertura' ? Date.UTC(year, 6, 1) : Date.UTC(year + 1, 0, 1);
-  return now >= end;
+  const lastMonth = t === 'apertura' ? 5 : 11;
+  const lastTuesday = Math.max(...tuesdaysInMonth(year, lastMonth));
+  return now >= lastTuesday + TUESDAY_END_OFFSET_MS;
 }
 
 /** Copas por jugador (anual / apertura / clausura), contando solo los
