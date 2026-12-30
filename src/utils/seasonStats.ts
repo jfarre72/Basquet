@@ -18,6 +18,9 @@ export interface PlayerSeasonStat {
   dobles: number;
   triples: number;
   ptosPorPJ: number | null;
+  /** Récord histórico de puntos en un partido: mira todos los años, sin
+   *  importar el año/torneo filtrado. null = nunca se registraron sus puntos. */
+  maxHistorico: number | null;
   /** Últimos partidos del torneo (más viejo → más reciente), hasta 7.
    *  null = el jugador no fue a ese partido. */
   form: (Outcome | null)[];
@@ -61,7 +64,8 @@ export type SortKey =
   | 'simples'
   | 'dobles'
   | 'triples'
-  | 'ptosPorPJ';
+  | 'ptosPorPJ'
+  | 'maxHistorico';
 
 export type SortDir = 'asc' | 'desc';
 
@@ -117,6 +121,15 @@ export function computeSeasonStats(
     else byPlayer.set(mp.player_id, [mp]);
   }
 
+  const maxByPlayer = new Map<number, number>();
+  for (const mp of allMatchPlayers) {
+    if (mp.points == null) continue;
+    const prev = maxByPlayer.get(mp.player_id);
+    if (prev == null || mp.points > prev) {
+      maxByPlayer.set(mp.player_id, mp.points);
+    }
+  }
+
   const out: PlayerSeasonStat[] = [];
   for (const [playerId, mps] of byPlayer) {
     const playedDates = mps
@@ -161,11 +174,60 @@ export function computeSeasonStats(
       dobles,
       triples,
       ptosPorPJ,
+      maxHistorico: maxByPlayer.get(playerId) ?? null,
       form,
     });
   }
 
   return out;
+}
+
+export interface MatchRecord {
+  playerId: number;
+  playerName: string;
+  points: number;
+  /** Fecha del partido en que lo logró (played_at). */
+  date: string;
+}
+
+/** Mejores marcas de puntos en un solo partido dentro del año/torneo. Cada
+ *  jugador aparece una sola vez, con su mejor partido; a igual cantidad de
+ *  puntos va primero el que lo logró antes. */
+export function computeMatchRecords(
+  year: number,
+  allMatches: DbMatch[],
+  allMatchPlayers: DbMatchPlayer[],
+  tournament: Tournament = 'completo',
+  limit = 3,
+): MatchRecord[] {
+  const dateById = new Map(
+    allMatches
+      .filter(
+        (m) =>
+          getMatchYear(m) === year &&
+          isMonthInTournament(getMatchMonth(m), tournament),
+      )
+      .map((m) => [m.id, m.played_at]),
+  );
+  const compare = (a: MatchRecord, b: MatchRecord) =>
+    b.points - a.points ||
+    a.date.localeCompare(b.date) ||
+    a.playerName.localeCompare(b.playerName);
+
+  const best = new Map<number, MatchRecord>();
+  for (const mp of allMatchPlayers) {
+    const date = dateById.get(mp.match_id);
+    if (date == null || !mp.points) continue;
+    const record: MatchRecord = {
+      playerId: mp.player_id,
+      playerName: PLAYERS_BY_ID[mp.player_id]?.name ?? `Jugador #${mp.player_id}`,
+      points: mp.points,
+      date,
+    };
+    const prev = best.get(mp.player_id);
+    if (!prev || compare(record, prev) < 0) best.set(mp.player_id, record);
+  }
+  return [...best.values()].sort(compare).slice(0, limit);
 }
 
 export interface PlayerMatchDetail {
@@ -252,6 +314,8 @@ function sortValue(s: PlayerSeasonStat, key: SortKey): number {
       return s.triples;
     case 'ptosPorPJ':
       return s.ptosPorPJ ?? -1;
+    case 'maxHistorico':
+      return s.maxHistorico ?? -1;
     case 'name':
       return 0;
   }

@@ -5,6 +5,7 @@ import { fetchIndicadoresData,
   type DbMatchPlayer,
 } from '../lib/queries';
 import {
+  computeMatchRecords,
   computeMonthly,
   computePlayerMatches,
   computeSeasonStats,
@@ -13,6 +14,7 @@ import {
   getMatchYear,
   listAvailableYears,
   sortSeasonStats,
+  type MatchRecord,
   type Outcome,
   type PlayerSeasonStat,
   type SortDir,
@@ -47,6 +49,11 @@ const COLUMNS: ColumnDef[] = [
   { key: 'dobles', label: '2pt', title: 'Dobles convertidos' },
   { key: 'triples', label: '3pt', title: 'Triples convertidos' },
   { key: 'ptosPorPJ', label: 'P/PJ', title: 'Puntos por partido jugado' },
+  {
+    key: 'maxHistorico',
+    label: 'Máx',
+    title: 'Récord histórico de puntos en un partido (todos los años)',
+  },
 ];
 
 export function Informe() {
@@ -115,6 +122,14 @@ export function Informe() {
   const monthly = useMemo(
     () => (year == null ? [] : computeMonthly(year, matches, tournament)),
     [year, matches, tournament],
+  );
+
+  const matchRecords = useMemo(
+    () =>
+      year == null
+        ? []
+        : computeMatchRecords(year, matches, matchPlayers, tournament),
+    [year, matches, matchPlayers, tournament],
   );
 
   const pointsRanking = useMemo(
@@ -219,6 +234,10 @@ export function Informe() {
 
           {podium.length > 0 && <PodiumBlock podium={podium} />}
 
+          {matchRecords.length > 0 && (
+            <MatchRecordsBlock data={matchRecords} />
+          )}
+
           {(pointsRanking.length > 0 ||
             topTriples.length > 0 ||
             topDobles.length > 0 ||
@@ -272,6 +291,39 @@ function PodiumBlock({ podium }: { podium: PlayerSeasonStat[] }) {
             </div>
             <div className="podium-row__pts">
               <span className="podium-row__pts-num">{s.puntaje}</span>
+              <span className="podium-row__pts-label">pts</span>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/* ---------- Podio de puntos en un partido ---------- */
+
+function MatchRecordsBlock({ data }: { data: MatchRecord[] }) {
+  return (
+    <section className="block">
+      <h3 className="block__title">🔥 Más puntos en un partido</h3>
+      <div className="podium-list">
+        {data.map((r, idx) => (
+          <article
+            key={r.playerId}
+            className={`podium-row podium-row--${idx + 1}`}
+          >
+            <div className="podium-row__rank podium-row__rank--simple">
+              <span className="podium-row__medal">{MEDAL[idx]}</span>
+            </div>
+            <div className="podium-row__main">
+              <div className="podium-row__name">
+                <PlayerAvatar id={r.playerId} />
+                {r.playerName}
+              </div>
+              <div className="podium-row__meta">{formatMatchDate(r.date)}</div>
+            </div>
+            <div className="podium-row__pts">
+              <span className="podium-row__pts-num">{r.points}</span>
               <span className="podium-row__pts-label">pts</span>
             </div>
           </article>
@@ -572,6 +624,7 @@ function StatsTable({
                       <td className="stats-grid__muted">
                         {s.ptosPorPJ == null ? '—' : s.ptosPorPJ.toFixed(1)}
                       </td>
+                      <td>{s.maxHistorico ?? '—'}</td>
                       <td>
                         <FormDots form={s.form} />
                       </td>
