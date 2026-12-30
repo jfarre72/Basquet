@@ -6,6 +6,7 @@ import { fetchIndicadoresData,
 } from '../lib/queries';
 import {
   computeMonthly,
+  countPendingMatches,
   computePlayerMatches,
   computeSeasonStats,
   isMonthInTournament,
@@ -138,9 +139,9 @@ export function Informe() {
         getMatchYear(m) === year &&
         isMonthInTournament(getMatchMonth(m), tournament),
     );
-    const faltantes = monthly.reduce((s, m) => s + m.pendientes, 0);
+    const faltantes = countPendingMatches(year, tournament);
     return { jugados: seasonMatches.length, faltantes };
-  }, [year, matches, monthly, tournament]);
+  }, [year, matches, tournament]);
 
   return (
     <div className="informe">

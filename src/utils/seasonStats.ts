@@ -317,21 +317,26 @@ export interface TrophyCount {
   clausura: number;
 }
 
-/** Desde el inicio (00:00 UTC) de un martes hasta que ese día termina en
- *  Argentina (UTC-3): 24 h + 3 h. */
-const TUESDAY_END_OFFSET_MS = 27 * 60 * 60 * 1000;
+/** Partidos faltantes del torneo (year, t): el contador del Informe. */
+export function countPendingMatches(
+  year: number,
+  t: Tournament,
+  now: number = Date.now(),
+): number {
+  return computeMonthly(year, [], t, now).reduce(
+    (sum, m) => sum + m.pendientes,
+    0,
+  );
+}
 
-/** ¿Terminó ya el torneo (year, t)? Cierra al terminar su último martes:
- *  el de junio para el apertura, el de diciembre para clausura y anual.
- *  Solo entonces hay campeón. */
+/** ¿Terminó ya el torneo (year, t)? Cuando el contador de partidos faltantes
+ *  llega a cero. Solo entonces hay campeón. */
 export function tournamentEnded(
   year: number,
   t: Tournament,
   now: number = Date.now(),
 ): boolean {
-  const lastMonth = t === 'apertura' ? 5 : 11;
-  const lastTuesday = Math.max(...tuesdaysInMonth(year, lastMonth));
-  return now >= lastTuesday + TUESDAY_END_OFFSET_MS;
+  return countPendingMatches(year, t, now) === 0;
 }
 
 /** Copas por jugador (anual / apertura / clausura), contando solo los

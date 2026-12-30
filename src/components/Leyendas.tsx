@@ -75,8 +75,8 @@ export function Leyendas() {
     const now = Date.now();
     return years
       .map((year) => {
-        // Solo los torneos que ya terminaron (apertura cierra tras el último
-        // martes de junio; clausura y anual, tras el último de diciembre).
+        // Solo los torneos que ya terminaron (los que tienen el contador
+        // de partidos faltantes en cero).
         const tournaments = TOURNAMENTS.filter((t) =>
           tournamentEnded(year, t.key, now),
         );
